@@ -113,7 +113,6 @@ if(BUILD_TESTING)
   target_link_libraries(test_explore ${catkin_LIBRARIES})
   ament_target_dependencies(test_explore ${DEPENDENCIES})
 
-  
 endif()
 
 

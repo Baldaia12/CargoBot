@@ -109,10 +109,15 @@ def main():
             node.destroy_node()
             rclpy.shutdown()
 
-            executable = str(
-                Path(get_package_prefix('explore_lite'))
-                / 'lib/explore_lite/explore'
-            )
+            # Usar o explorador construído junto deste pacote (install isolado
+            # do colcon ou --merge-install), mesmo com outro workspace carregado.
+            prefix = Path(get_package_prefix('trc_mapping'))
+            binary = Path('lib/explore_lite/explore')
+            executable = next((str(path) for path in
+                               (prefix / binary, prefix.parent / 'explore_lite' / binary)
+                               if os.access(path, os.X_OK)), None)
+            if executable is None:
+                raise SystemExit('Compila explore_lite neste workspace antes de explorar.')
 
             params = str(
                 Path(get_package_share_directory('trc_mapping'))

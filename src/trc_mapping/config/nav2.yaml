@@ -172,7 +172,9 @@ global_costmap:
       robot_radius: 0.175
       resolution: 0.06
       track_unknown_space: true
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      # No edifício estático, o SLAM já incorpora o laser no mapa global.
+      # A deteção imediata de obstáculos continua no costmap local.
+      plugins: ["static_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true

@@ -196,6 +196,7 @@ void Explore::visualizeFrontiers(
   m.action = visualization_msgs::msg::Marker::ADD;
   size_t id = 0;
   for (auto& frontier : frontiers) {
+    m.pose.position = geometry_msgs::msg::Point();
     m.type = visualization_msgs::msg::Marker::POINTS;
     m.id = int(id);
     // m.pose.position = {}; // compile warning
@@ -203,7 +204,7 @@ void Explore::visualizeFrontiers(
     m.scale.y = 0.1;
     m.scale.z = 0.1;
     m.points = frontier.points;
-    if (goalOnBlacklist(frontier.centroid)) {
+    if (goalOnBlacklist(frontier.middle)) {
       m.color = red;
     } else {
       m.color = blue;
@@ -212,7 +213,7 @@ void Explore::visualizeFrontiers(
     ++id;
     m.type = visualization_msgs::msg::Marker::SPHERE;
     m.id = int(id);
-    m.pose.position = frontier.initial;
+    m.pose.position = frontier.middle;
     // scale frontier according to its cost (costier frontiers will be smaller)
     double scale = std::min(std::abs(min_cost * 0.4 / frontier.cost), 0.5);
     m.scale.x = scale;
@@ -240,6 +241,21 @@ void Explore::makePlan()
 {
   // find frontiers
   auto pose = costmap_client_.getRobotPose();
+  if (navigating_) {
+    if (std::hypot(pose.position.x - progress_position_.x,
+                   pose.position.y - progress_position_.y) > 0.15) {
+      progress_position_ = pose.position;
+      last_progress_ = now();
+    }
+    if ((now() - last_progress_).seconds() < progress_timeout_) {
+      return;
+    }
+    frontier_blacklist_.push_back(prev_goal_);
+    navigating_ = false;
+    ++generation_;
+    move_base_client_->async_cancel_all_goals();
+    return;
+  }
   // get frontiers sorted according to cost
   auto frontiers = search_.searchFrom(pose.position);
   RCLCPP_DEBUG(logger_, "found %lu frontiers", frontiers.size());
@@ -248,11 +264,15 @@ void Explore::makePlan()
   }
 
   if (frontiers.empty()) {
+    if (++empty_searches_ < 4) {
+      return;
+    }
     RCLCPP_WARN(logger_, "No frontiers found, stopping.");
     stop(true);
     return;
   }
 
+  empty_searches_ = 0;
   // publish frontiers as visualization markers
   if (visualize_) {
     visualizeFrontiers(frontiers);
@@ -262,43 +282,20 @@ void Explore::makePlan()
   auto frontier =
       std::find_if_not(frontiers.begin(), frontiers.end(),
                        [this](const frontier_exploration::Frontier& f) {
-                         return goalOnBlacklist(f.centroid);
+                         return goalOnBlacklist(f.middle);
                        });
   if (frontier == frontiers.end()) {
     RCLCPP_WARN(logger_, "All frontiers traversed/tried out, stopping.");
     stop(true);
     return;
   }
-  geometry_msgs::msg::Point target_position = frontier->centroid;
+  geometry_msgs::msg::Point target_position = frontier->middle;
 
-  // time out if we are not making any progress
-  // Ao retomar, reenviar o objetivo que foi cancelado pela pausa.
-  bool same_goal = !resuming_ && same_point(prev_goal_, target_position);
-
+  navigating_ = true;
+  const auto generation = ++generation_;
+  progress_position_ = pose.position;
+  last_progress_ = now();
   prev_goal_ = target_position;
-  if (!same_goal || prev_distance_ > frontier->min_distance) {
-    // we have different goal or we made some progress
-    last_progress_ = this->now();
-    prev_distance_ = frontier->min_distance;
-  }
-  // black list if we've made no progress for a long time
-  if ((this->now() - last_progress_ >
-      tf2::durationFromSec(progress_timeout_)) && !resuming_) {
-    frontier_blacklist_.push_back(target_position);
-    RCLCPP_DEBUG(logger_, "Adding current goal to black list");
-    makePlan();
-    return;
-  }
-
-  // ensure only first call of makePlan was set resuming to true
-  if (resuming_) {
-    resuming_ = false;
-  }
-
-  // we don't need to do anything if we still pursuing the same goal
-  if (same_goal) {
-    return;
-  }
 
   RCLCPP_DEBUG(logger_, "Sending goal to move base nav2");
 
@@ -315,9 +312,18 @@ void Explore::makePlan()
   // std::bind(&Explore::goal_response_callback, this, _1);
   // send_goal_options.feedback_callback =
   //   std::bind(&Explore::feedback_callback, this, _1, _2);
+  send_goal_options.goal_response_callback =
+      [this, generation, target_position](NavigationGoalHandle::SharedPtr handle) {
+        if (!handle && generation == generation_) {
+          navigating_ = false;
+          frontier_blacklist_.push_back(target_position);
+        }
+      };
   send_goal_options.result_callback =
-      [this,
+      [this, generation,
        target_position](const NavigationGoalHandle::WrappedResult& result) {
+        if (generation != generation_) return;
+        navigating_ = false;
         reachedGoal(result, target_position);
       };
   move_base_client_->async_send_goal(goal, send_goal_options);
@@ -399,17 +405,20 @@ void Explore::start()
 void Explore::stop(bool finished_exploring)
 {
   RCLCPP_INFO(logger_, "Exploration stopped.");
-  move_base_client_->async_cancel_all_goals();
   exploring_timer_->cancel();
+  navigating_ = false;
+  ++generation_;
 
   if (return_to_init_ && finished_exploring) {
     returnToInitialPose();
+  } else {
+    move_base_client_->async_cancel_all_goals();
   }
 }
 
 void Explore::resume()
 {
-  resuming_ = true;
+  empty_searches_ = 0;
   RCLCPP_INFO(logger_, "Exploration resuming.");
   // Reactivate the timer
   exploring_timer_->reset();

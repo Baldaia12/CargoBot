@@ -46,22 +46,15 @@ FrontierSearch::searchFrom(geometry_msgs::msg::Point position)
 
   // initialize flag arrays to keep track of visited and frontier cells
   std::vector<bool> frontier_flag(size_x_ * size_y_, false);
-  std::vector<bool> visited_flag(size_x_ * size_y_, false);
+  std::vector<int> parent(size_x_ * size_y_, -1);
 
   // initialize breadth first search
   std::queue<unsigned int> bfs;
 
   // find closest clear cell to start search
-  unsigned int clear, pos = costmap_->getIndex(mx, my);
-  if (nearestCell(clear, pos, FREE_SPACE, *costmap_)) {
-    bfs.push(clear);
-  } else {
-    bfs.push(pos);
-    RCLCPP_WARN(rclcpp::get_logger("FrontierSearch"), "Could not find nearby "
-                                                      "clear cell to start "
-                                                      "search");
-  }
-  visited_flag[bfs.front()] = true;
+  const unsigned int pos = costmap_->getIndex(mx, my);
+  bfs.push(pos);
+  parent[pos] = pos;
 
   while (!bfs.empty()) {
     unsigned int idx = bfs.front();
@@ -71,8 +64,9 @@ FrontierSearch::searchFrom(geometry_msgs::msg::Point position)
     for (unsigned nbr : nhood4(idx, *costmap_)) {
       // add to queue all free, unvisited cells, use descending search in case
       // initialized on non-free cell
-      if (map_[nbr] <= map_[idx] && !visited_flag[nbr]) {
-        visited_flag[nbr] = true;
+      if (map_[nbr] < nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE &&
+          parent[nbr] < 0) {
+        parent[nbr] = idx;
         bfs.push(nbr);
         // check if cell is new frontier cell (unvisited, NO_INFORMATION, free
         // neighbour)
@@ -81,7 +75,17 @@ FrontierSearch::searchFrom(geometry_msgs::msg::Point position)
         Frontier new_frontier = buildNewFrontier(nbr, pos, frontier_flag);
         if (new_frontier.size * costmap_->getResolution() >=
             min_frontier_size_) {
-          frontier_list.push_back(new_frontier);
+          // Recuar ao longo de células ligadas ao robô, sem atravessar paredes.
+          unsigned int approach = idx;
+          for (int i = 0; i < std::ceil(0.30 / costmap_->getResolution()) &&
+                          parent[approach] != static_cast<int>(pos); ++i) {
+            approach = parent[approach];
+          }
+          if (approach != pos) {
+            costmap_->indexToCells(approach, mx, my);
+            costmap_->mapToWorld(mx, my, new_frontier.middle.x, new_frontier.middle.y);
+            frontier_list.push_back(new_frontier);
+          }
         }
       }
     }
@@ -113,6 +117,8 @@ Frontier FrontierSearch::buildNewFrontier(unsigned int initial_cell,
   unsigned int ix, iy;
   costmap_->indexToCells(initial_cell, ix, iy);
   costmap_->mapToWorld(ix, iy, output.initial.x, output.initial.y);
+  output.centroid = output.initial;
+  output.points.push_back(output.initial);
 
   // push initial gridcell onto queue
   std::queue<unsigned int> bfs;
@@ -184,7 +190,7 @@ bool FrontierSearch::isNewFrontierCell(unsigned int idx,
   // frontier cells should have at least one cell in 4-connected neighbourhood
   // that is free
   for (unsigned int nbr : nhood4(idx, *costmap_)) {
-    if (map_[nbr] == FREE_SPACE) {
+    if (map_[nbr] < nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE) {
       return true;
     }
   }

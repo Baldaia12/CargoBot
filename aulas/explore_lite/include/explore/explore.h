@@ -139,7 +139,10 @@ private:
   bool visualize_;
   bool return_to_init_;
   std::string robot_base_frame_;
-  bool resuming_ = false;
+  bool navigating_ = false;
+  unsigned int generation_ = 0;
+  unsigned int empty_searches_ = 0;
+  geometry_msgs::msg::Point progress_position_;
 };
 }  // namespace explore
 
