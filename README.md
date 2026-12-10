@@ -1,105 +1,240 @@
-# CargoBot — mapeamento manual e exploração autónoma
+# CargoBot
 
-ROS 2 Jazzy / Ubuntu 24.04 / Gazebo Harmonic. Todos os pacotes e recursos das aulas
-usados na execução estão em `aulas/`.
-As bibliotecas e ferramentas de sistema são dependentes de de instalação.
-As origens e modificações estão em `aulas/ORIGENS.md`.
+Projeto desenvolvido em ROS 2 Jazzy, Ubuntu 24.04 LTS e Gazebo Harmonic.
+Todos os testes foram realizados em simulação.
 
-## Instalar dependências num computador novo
+## Estrutura
 
-Instalar ROS 2 Jazzy desktop pelos procedimentos oficiais. Instalar ferramentas:
+```text
+TRC/
+├── README.md
+├── ambiente.bash
+├── src/
+├── aulas/
+└── maps/
+```
+
+As pastas `build/`, `install/` e `log/` são criadas automaticamente e não devem ser incluídas no ZIP.
+
+## 1. Instalação das dependências
+
+Abrir um terminal novo:
 
 ```bash
 sudo apt update
-sudo apt install python3-colcon-common-extensions python3-rosdep ros-jazzy-ros-gz ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox ros-jazzy-teleop-twist-keyboard ros-jazzy-gz-ros2-control
+
+sudo apt install -y \
+  python3-colcon-common-extensions \
+  python3-rosdep \
+  ros-jazzy-ros-gz \
+  ros-jazzy-navigation2 \
+  ros-jazzy-nav2-bringup \
+  ros-jazzy-slam-toolbox \
+  ros-jazzy-teleop-twist-keyboard \
+  ros-jazzy-gz-ros2-control \
+  ros-jazzy-rviz2
 ```
 
-Se rosdep nunca foi inicializado: `sudo rosdep init`. Depois, na raiz do projeto:
+Se o `rosdep` ainda não tiver sido inicializado:
+
+```bash
+sudo rosdep init
+```
+
+Atualizar as dependências:
+
+```bash
+rosdep update
+```
+
+## 2. Compilação
+
+Entrar na raiz do projeto:
+
+```bash
+cd /caminho/para/TRC
+```
+
+Carregar o ROS:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-rosdep update
-rosdep install --from-paths src aulas --ignore-src -r -y --rosdistro jazzy
-colcon build --symlink-install --parallel-workers 3 --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
 ```
 
-Usar um terminal novo, sem ter carregado outros workspaces. O colcon descobre os
-pacotes de `src/` e `aulas/` recursivamente. Não limitar a primeira compilação a
-`--packages-select trc_mapping`: também é preciso construir os pacotes incluídos.
-`build/`, `install/` e `log/` são gerados localmente e não devem ser enviados ao Git.
-Ao mudar a pasta do projeto, recompilar sem reutilizar estas três pastas antigas.
+Instalar as dependências dos pacotes do projeto:
 
-## Requisito 1 — mapeamento manual
+```bash
+rosdep install \
+  --from-paths src aulas \
+  --ignore-src \
+  --rosdistro jazzy \
+  -r -y
+```
 
-Na raiz do projeto:
+Compilar:
+
+```bash
+colcon build \
+  --symlink-install \
+  --parallel-workers 3 \
+  --cmake-args -DBUILD_TESTING=OFF
+```
+
+Em todos os terminais usados durante a execução, carregar:
 
 ```bash
 source ambiente.bash
+```
+
+## 3. Requisito 1 -- Mapeamento manual
+
+### Terminal 1
+
+```bash
+cd /caminho/para/TRC
+source ambiente.bash
+
 ros2 launch trc_mapping manual.launch.py
 ```
 
-Noutro terminal na mesma pasta:
+### Terminal 2
 
 ```bash
+cd /caminho/para/TRC
 source ambiente.bash
-ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p stamped:=true -p use_sim_time:=true -p speed:=0.2
+
+ros2 run teleop_twist_keyboard teleop_twist_keyboard \
+  --ros-args \
+  -p stamped:=true \
+  -p use_sim_time:=true \
+  -p speed:=0.2
 ```
 
-`i` avança, `j/l` rodam, `k` para. Manter foco no terminal. O controlador trava se
-deixar de receber comandos. Percorrer corredores e salas e revisitar áreas antigas.
-O mapa existente `maps/cargobot_final.*` foi criado manualmente pelo aluno e é preservado.
+Controlos principais:
 
-## Requisito 2 — exploração autónoma
+- `i` -- avançar;
+- `j` -- rodar para a esquerda;
+- `l` -- rodar para a direita;
+- `k` -- parar.
 
-Fechar a execução manual antes de iniciar a autónoma. Num terminal novo:
+Percorrer manualmente os corredores e as salas.
+
+### Guardar o mapa manual
+
+Manter a simulação aberta e abrir outro terminal:
 
 ```bash
+cd /caminho/para/TRC
 source ambiente.bash
+
+ros2 run nav2_map_server map_saver_cli \
+  -f maps/NOME_MAPA_MANUAL \
+  --ros-args \
+  -p use_sim_time:=true \
+  -p save_map_timeout:=15.0
+```
+
+Substituir `NOME_MAPA_MANUAL` pelo nome pretendido, sem escrever `.pgm` ou `.yaml`.
+
+Serão criados:
+
+```text
+maps/NOME_MAPA_MANUAL.pgm
+maps/NOME_MAPA_MANUAL.yaml
+```
+
+## 4. Requisito 2 -- Exploração autónoma
+
+Fechar primeiro a execução manual com `Ctrl+C`.
+
+### Iniciar a exploração
+
+```bash
+cd /caminho/para/TRC
+source ambiente.bash
+
 ros2 launch trc_mapping autonomous_mapping.launch.py
 ```
 
-Não iniciar teleop simultaneamente. Esta execução começa com um mapa novo:
-não carrega o mapa manual. SLAM Toolbox constrói o mapa; explore_lite seleciona
-fronteiras; Nav2 planeia e conduz; velocity_smoother e collision_monitor tratam os
-comandos. O explorador só arranca com mapa, TF e todos os servidores ativos.
-RViz mostra mapa, robô, LiDAR, fronteiras e caminho planeado.
+Não iniciar o teleop durante esta execução. O robô deve explorar autonomamente.
 
-Pausar a exploração (noutro terminal com source ambiente.bash):
+### Guardar o mapa autónomo
+
+Manter a simulação aberta e abrir outro terminal:
 
 ```bash
-ros2 topic pub --once /explore/resume std_msgs/msg/Bool '{data: false}'
-```
-
-Retomar: repetir com `data: true`. Ao acabar as fronteiras que consegue explorar,
-o explorador tenta regressar à posição inicial. Isso não prova cobertura total:
-fronteiras impossíveis ou sem progresso podem ser excluídas. Inspecionar o mapa
-e os logs antes de considerar o ensaio completo.
-
-## Guardar mapa (qualquer modo)
-
-Manter a simulação aberta. Na raiz, noutro terminal:
-
-```bash
+cd /caminho/para/TRC
 source ambiente.bash
-ros2 run nav2_map_server map_saver_cli -f "maps/cargobot_$(date +%Y%m%d_%H%M%S)" --ros-args -p use_sim_time:=true -p save_map_timeout:=15.0
+
+ros2 run nav2_map_server map_saver_cli \
+  -f maps/NOME_MAPA_AUTONOMO \
+  --ros-args \
+  -p use_sim_time:=true \
+  -p save_map_timeout:=15.0
 ```
 
-Guardar YAML e PGM juntos. O nome datado evita sobrescrever mapas anteriores.
-Terminar com Ctrl+C no teleop, se existir, e depois no launch.
+Substituir `NOME_MAPA_AUTONOMO` pelo nome pretendido.
 
-## Verificar
+Serão criados:
+
+```text
+maps/NOME_MAPA_AUTONOMO.pgm
+maps/NOME_MAPA_AUTONOMO.yaml
+```
+
+## 5. Requisito 3 -- Navegação autónoma
+
+Fechar a exploração autónoma antes de iniciar.
+
+Substituir `NOME_MAPA_MANUAL` pelo nome escolhido no requisito 1:
 
 ```bash
+cd /caminho/para/TRC
 source ambiente.bash
-ros2 lifecycle get /slam_toolbox
-ros2 topic echo /map --once --field header
-python3 tests/observe.py 60
+
+ros2 launch trc_mapping navigation.launch.py \
+  map:="$(pwd)/maps/NOME_MAPA_MANUAL.yaml"
 ```
 
-No modo autónomo verificar também `ros2 lifecycle get /bt_navigator`.
-O observador verifica mensagens, TF, movimento, objetivos Nav2 e crescimento do
-mapa. Não envia comandos. Um objetivo Nav2 com estado 4 terminou com sucesso.
+No RViz:
 
-`ambiente.bash` escolhe Fast DDS normal, domínio ROS 42 e partição Gazebo própria.
-Não usa perfil DDS XML personalizado. Todos os terminais devem carregar o mesmo
-ambiente. Para ensaios isolados: `export TRC_DOMAIN_ID=46` antes do source.
+1. selecionar **2D Goal Pose** no **+**;
+2. clicar numa zona livre;
+
+
+## 6. Requisito 4 -- Entrega de carga
+
+Manter o `navigation.launch.py` a correr e abrir outro terminal:
+
+```bash
+cd /caminho/para/TRC
+source ambiente.bash
+
+ros2 run trc_mapping delivery_node.py
+```
+
+Escolher um destino:
+
+```text
+base
+sala_1
+sala_2
+gabinete
+sair
+```
+
+Depois de escolher o destino:
+
+1. pressionar `Enter`;
+2. confirmar a colocação da encomenda com `Enter`;
+3. aguardar a chegada do robô;
+4. confirmar a receção com `Enter`.
+
+Para terminar:
+
+```text
+sair
+```
+
+
+```
