@@ -11,7 +11,9 @@ TRC/
 ├── ambiente.bash
 ├── src/
 ├── aulas/
-└── maps/
+├── maps/
+├── videos/
+└── relatorio/
 ```
 
 As pastas `build/`, `install/` e `log/` são criadas automaticamente e não devem ser incluídas no ZIP.
